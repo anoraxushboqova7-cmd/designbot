@@ -24,6 +24,7 @@ class Gate(BaseMiddleware):
             return await handler(event, data)
         uid = user.id
         is_cb = isinstance(event, CallbackQuery)
+        is_payment = isinstance(event, Message) and event.successful_payment is not None  # to'lovni hech qachon tashlab yubormaymiz
 
         if uid in db.BANNED:
             if is_cb:
@@ -31,7 +32,7 @@ class Gate(BaseMiddleware):
             return
 
         is_admin = uid in config.ADMIN_IDS
-        if not is_admin:
+        if not is_admin and not is_payment:
             now = time.monotonic()
             if now - self.last.get(uid, 0) < 0.35:  # juda tez bosish/yozish
                 if is_cb:
@@ -44,7 +45,7 @@ class Gate(BaseMiddleware):
         lang = await db.get_lang(uid)
         data["lang"] = lang
 
-        if config.REQUIRED_CHANNEL and not is_admin and not await self._subscribed(data["bot"], uid):
+        if config.REQUIRED_CHANNEL and not is_admin and not is_payment and not await self._subscribed(data["bot"], uid):
             if is_cb:
                 await event.answer(T(lang, "sub_not_yet") if event.data == "chk" else T(lang, "sub_required"), show_alert=True)
             elif isinstance(event, Message):

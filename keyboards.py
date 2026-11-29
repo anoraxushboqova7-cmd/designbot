@@ -1,6 +1,7 @@
 from aiogram.types import KeyboardButton, ReplyKeyboardMarkup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
+import config
 from i18n import T
 
 KIND_KEYS = {
@@ -20,6 +21,7 @@ def menu(lang: str) -> ReplyKeyboardMarkup:
             [b("b_avatar"), b("b_cover")],
             [b("b_logo"), b("b_bg")],
             [b("b_mylogo"), b("b_my")],
+            [b("b_premium")],
             [b("b_lang"), b("b_help")],
         ],
         resize_keyboard=True,
@@ -51,6 +53,34 @@ def result_kb(p: dict, lang: str):
 def single_kb(lang: str, text_key: str, data: str):
     kb = InlineKeyboardBuilder()
     kb.button(text=T(lang, text_key), callback_data=data)
+    return kb.as_markup()
+
+
+def premium_kb(lang: str):
+    return single_kb(lang, "i_premium", "buy:menu")
+
+
+def buy_kb(lang: str):
+    """Yoqilgan to'lov usullari tugmalari (hech biri yoqilmagan bo'lsa None)."""
+    kb = InlineKeyboardBuilder()
+    n = 0
+    if config.PREMIUM_STARS > 0:
+        kb.button(text=T(lang, "b_stars"), callback_data="buy:stars")
+        n += 1
+    if config.CARD_NUMBER:
+        kb.button(text=T(lang, "b_card"), callback_data="buy:card")
+        n += 1
+    if not n:
+        return None
+    kb.adjust(1)
+    return kb.as_markup()
+
+
+def approve_kb(pid: int):
+    kb = InlineKeyboardBuilder()
+    kb.button(text="✅ Tasdiqlash", callback_data=f"pay:ok:{pid}")
+    kb.button(text="❌ Rad etish", callback_data=f"pay:no:{pid}")
+    kb.adjust(2)
     return kb.as_markup()
 
 

@@ -181,7 +181,7 @@ def _load_logo(logo_path, max_w, max_h):
 
 # ---------------------------------------------------------------- asosiy render
 def render(kind, title, subtitle, layout="center", theme="blue", font="sans",
-           bg_path=None, logo_path=None, fmt="PNG") -> bytes:
+           bg_path=None, logo_path=None, fmt="PNG", watermark="") -> bytes:
     size = SIZES.get(kind, SIZES["banner"])
     W, H = size
     _, c1, c2, txt = THEMES.get(theme, THEMES["blue"])
@@ -258,6 +258,16 @@ def render(kind, title, subtitle, layout="center", theme="blue", font="sans",
 
     if logo:
         img.paste(logo, (int(logo_xy[0]), int(logo_xy[1])), logo)
+
+    if watermark:
+        wsize = max(14, int(min(W, H) * 0.032))
+        wf = _font(font, True, wsize)
+        wdraw = ImageDraw.Draw(img, "RGBA")
+        wtext = clean_text(watermark)
+        tw = wdraw.textlength(wtext, font=wf)
+        wx, wy = W - tw - wsize, H - wsize * 2
+        wdraw.text((wx + 1, wy + 2), wtext, font=wf, fill=(0, 0, 0, 110))
+        wdraw.text((wx, wy), wtext, font=wf, fill=(255, 255, 255, 205))
 
     out = io.BytesIO()
     rgb = img.convert("RGB")

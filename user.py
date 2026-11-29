@@ -11,11 +11,13 @@ from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import (BufferedInputFile, CallbackQuery, FSInputFile, InputMediaPhoto, Message)
+from aiogram.types import (BufferedInputFile, CallbackQuery, FSInputFile, InputMediaPhoto,
+                           LabeledPrice, Message, PreCheckoutQuery)
 
 import ai, config, db, design
 from i18n import LANGS, T, TEXTS, all_langs
-from keyboards import KIND_KEYS, lang_kb, logo_kb, menu, result_kb, single_kb
+from keyboards import (KIND_KEYS, approve_kb, buy_kb, lang_kb, logo_kb, menu, premium_kb,
+                       result_kb, single_kb)
 
 log = logging.getLogger(__name__)
 router = Router()
@@ -30,6 +32,7 @@ class S(StatesGroup):
     logo = State()
     ai = State()
     bgrm = State()
+    receipt = State()
 
 
 KIND_BY_TEXT = {TEXTS[l][k]: kind for l in TEXTS for k, kind in KIND_KEYS.items()}
@@ -51,8 +54,33 @@ def cycle(options, current):
         return options[0]
 
 
-async def over_limit(uid: int, kind: str, limit: int) -> bool:
-    return limit > 0 and uid not in config.ADMIN_IDS and await db.count_usage(uid, kind) >= limit
+# ======================================================== limitlar va Premium
+def limits(kind: str) -> tuple[int, int]:
+    """(bepul, premium) kunlik limit. 0 = cheksiz."""
+    return {
+        "render": (config.DAILY_LIMIT, config.DAILY_LIMIT),
+        "file": (config.FREE_FILES, 0),
+        "ai": (config.FREE_AI, config.PREMIUM_AI),
+        "bg": (config.FREE_BG, config.PREMIUM_BG),
+    }[kind]
+
+
+async def has_premium(uid: int) -> bool:
+    return uid in config.ADMIN_IDS or await db.is_premium(uid)
+
+
+async def hit_limit(uid: int, kind: str) -> bool:
+    if uid in config.ADMIN_IDS:
+        return False
+    free, paid = limits(kind)
+    limit = paid if await db.is_premium(uid) else free
+    return limit > 0 and await db.count_usage(uid, kind) >= limit
+
+
+async def paywall(msg: Message, uid: int, lang: str, what_key: str):
+    if await has_premium(uid):
+        return await msg.answer(T(lang, "limit"))
+    await msg.answer(T(lang, "paywall", what=T(lang, what_key)), reply_markup=premium_kb(lang))
 
 
 async def get_image(m: Message, bot: Bot, lang: str) -> bytes | None:
@@ -71,15 +99,16 @@ async def get_image(m: Message, bot: Bot, lang: str) -> bytes | None:
     return buf.getvalue()
 
 
-def render_args(uid: int, p: dict, fmt: str):
+def render_args(uid: int, p: dict, fmt: str, wm: str = ""):
     bgp = config.bg_path(uid) if p.get("bg") and os.path.exists(config.bg_path(uid)) else None
     lgp = config.logo_path(uid) if p.get("logo") and os.path.exists(config.logo_path(uid)) else None
-    return (p["kind"], p["title"], p.get("subtitle", ""), p["layout"], p["theme"], p["font"], bgp, lgp, fmt)
+    return (p["kind"], p["title"], p.get("subtitle", ""), p["layout"], p["theme"], p["font"], bgp, lgp, fmt, wm)
 
 
 async def send_preview(m: Message, uid: int, p: dict, lang: str, edit: bool = False):
-    """Dizayn ko'rinishini yuboradi yoki mavjud xabarni yangilaydi."""
-    jpg = await heavy(design.render, *render_args(uid, p, "JPEG"))
+    """Dizayn ko'rinishini yuboradi yoki mavjud xabarni yangilaydi (bepul foydalanuvchiga suv belgisi bilan)."""
+    wm = "" if await has_premium(uid) else config.WATERMARK
+    jpg = await heavy(design.render, *render_args(uid, p, "JPEG", wm))
     await db.add_usage(uid, "render")
     kb = result_kb(p, lang)
     if edit:
@@ -148,6 +177,122 @@ async def cancel(m: Message, state: FSMContext, lang: str):
     await m.answer(T(lang, "cancelled"), reply_markup=menu(lang))
 
 
+# ======================================================== Premium va to'lov
+async def show_premium(msg: Message, uid: int, lang: str):
+    if uid in config.ADMIN_IDS:
+        status = T(lang, "prem_admin")
+    else:
+        until = await db.premium_until(uid)
+        status = T(lang, "prem_active", date=db.fmt_ts(until)) if until > time.time() else T(lang, "prem_none")
+    prices = []
+    if config.PREMIUM_STARS > 0:
+        prices.append(f"⭐ {config.PREMIUM_STARS} Stars")
+    if config.CARD_NUMBER:
+        prices.append(f"💳 {config.PREMIUM_UZS:,} UZS".replace(",", " "))
+    await msg.answer(
+        T(lang, "premium_info", days=config.PREMIUM_DAYS, free=config.FREE_FILES,
+          prices=" | ".join(prices) or "—", status=status),
+        reply_markup=buy_kb(lang),
+    )
+
+
+@router.message(Command("premium"))
+@router.message(btn("b_premium"))
+async def premium_cmd(m: Message, state: FSMContext, lang: str):
+    await state.clear()
+    await show_premium(m, m.from_user.id, lang)
+
+
+@router.callback_query(F.data == "buy:menu")
+async def buy_menu(c: CallbackQuery, lang: str):
+    await c.answer()
+    await show_premium(c.message, c.from_user.id, lang)
+
+
+@router.callback_query(F.data == "buy:stars")
+async def buy_stars(c: CallbackQuery, lang: str):
+    if config.PREMIUM_STARS <= 0:
+        return await c.answer(T(lang, "pay_closed"), show_alert=True)
+    await c.answer()
+    await c.message.answer_invoice(
+        title=T(lang, "invoice_title"),
+        description=T(lang, "invoice_desc", days=config.PREMIUM_DAYS),
+        payload=f"premium:{c.from_user.id}",
+        currency="XTR",
+        prices=[LabeledPrice(label=T(lang, "invoice_title"), amount=config.PREMIUM_STARS)],
+    )
+
+
+@router.pre_checkout_query()
+async def pre_checkout(q: PreCheckoutQuery):
+    ok = q.invoice_payload.startswith("premium:") and q.currency == "XTR"
+    await q.answer(ok=ok, error_message=None if ok else "Xatolik / Ошибка")
+
+
+@router.message(F.successful_payment)
+async def stars_paid(m: Message, bot: Bot, lang: str):
+    sp = m.successful_payment
+    uid = m.from_user.id
+    if await db.get_payment_by_charge(sp.telegram_payment_charge_id):
+        return  # takroriy xabar
+    await db.add_payment(uid, "stars", sp.total_amount, sp.currency, "paid", charge_id=sp.telegram_payment_charge_id)
+    until = await db.grant_premium(uid, config.PREMIUM_DAYS)
+    await m.answer(T(lang, "premium_granted", date=db.fmt_ts(until)), reply_markup=menu(lang))
+    for admin_id in config.ADMIN_IDS:
+        try:
+            await bot.send_message(
+                admin_id,
+                f"⭐ Yangi Stars to'lov: {sp.total_amount} XTR\n👤 {html.escape(m.from_user.full_name or '')} (<code>{uid}</code>)\n"
+                f"Chek ID (qaytarish uchun): <code>{html.escape(sp.telegram_payment_charge_id)}</code>",
+            )
+        except Exception:
+            pass
+
+
+@router.callback_query(F.data == "buy:card")
+async def buy_card(c: CallbackQuery, state: FSMContext, lang: str):
+    if not config.CARD_NUMBER:
+        return await c.answer(T(lang, "pay_closed"), show_alert=True)
+    if await db.has_pending(c.from_user.id):
+        return await c.answer(T(lang, "pay_pending"), show_alert=True)
+    await c.answer()
+    await state.set_state(S.receipt)
+    await c.message.answer(T(
+        lang, "card_instr", uzs=f"{config.PREMIUM_UZS:,}".replace(",", " "),
+        card=html.escape(config.CARD_NUMBER), owner=html.escape(config.CARD_OWNER or ""),
+    ))
+
+
+@router.message(S.receipt, F.photo | F.document)
+async def got_receipt(m: Message, state: FSMContext, bot: Bot, lang: str):
+    uid = m.from_user.id
+    is_photo = bool(m.photo)
+    if not is_photo and not (m.document.mime_type or "").startswith("image/"):
+        return await m.answer(T(lang, "receipt_bad"))
+    if await db.has_pending(uid):
+        await state.clear()
+        return await m.answer(T(lang, "pay_pending"), reply_markup=menu(lang))
+    file_id = m.photo[-1].file_id if is_photo else m.document.file_id
+    pid = await db.add_payment(uid, "card", config.PREMIUM_UZS, "UZS", "pending")
+    caption = (f"💳 Karta to'lov #{pid}\n👤 {html.escape(m.from_user.full_name or '')} (ID <code>{uid}</code>)\n"
+               f"💰 {config.PREMIUM_UZS:,} so'm".replace(",", " "))
+    delivered = 0
+    for admin_id in config.ADMIN_IDS:
+        try:
+            if is_photo:
+                await bot.send_photo(admin_id, file_id, caption=caption, reply_markup=approve_kb(pid))
+            else:
+                await bot.send_document(admin_id, file_id, caption=caption, reply_markup=approve_kb(pid))
+            delivered += 1
+        except Exception:
+            log.exception("chekni adminga yuborib bo'lmadi")
+    await state.clear()
+    if not delivered:
+        await db.set_payment_status(pid, "failed")
+        return await m.answer(T(lang, "err"), reply_markup=menu(lang))
+    await m.answer(T(lang, "receipt_sent"), reply_markup=menu(lang))
+
+
 # ======================================================== dizayn yaratish
 @router.message(F.text.in_(set(KIND_BY_TEXT)))
 async def pick_kind(m: Message, state: FSMContext, lang: str):
@@ -172,7 +317,7 @@ async def got_subtitle(m: Message, state: FSMContext, bot: Bot, lang: str):
     uid = m.from_user.id
     sub = "" if m.text.strip() == "-" else design.clean_text(m.text)[:300]
     data = await state.get_data()
-    if await over_limit(uid, "render", config.DAILY_LIMIT):
+    if await hit_limit(uid, "render"):
         await state.clear()
         return await m.answer(T(lang, "limit"), reply_markup=menu(lang))
     if data.get("edit") and (old := await db.get_draft(uid)):
@@ -248,7 +393,7 @@ async def edit_cb(c: CallbackQuery, state: FSMContext, lang: str):
     else:
         return await c.answer()
 
-    if await over_limit(uid, "render", config.DAILY_LIMIT):
+    if await hit_limit(uid, "render"):
         return await c.answer(T(lang, "limit"), show_alert=True)
     await c.answer(toast)
     try:
@@ -261,12 +406,16 @@ async def edit_cb(c: CallbackQuery, state: FSMContext, lang: str):
 
 async def send_file(c: CallbackQuery, p: dict, lang: str):
     uid = c.from_user.id
+    if await hit_limit(uid, "file"):
+        await c.answer()
+        return await paywall(c.message, uid, lang, "w_file")
     await c.answer(T(lang, "rendering"))
     try:
-        png = await heavy(design.render, *render_args(uid, p, "PNG"))
+        png = await heavy(design.render, *render_args(uid, p, "PNG"))  # fayl: suv belgisiz
         doc = await c.message.answer_document(
             BufferedInputFile(png, f"{p['kind']}_{int(time.time())}.png"), caption=T(lang, "file_caption"))
         await db.add_design(uid, p["kind"], doc.document.file_id)
+        await db.add_usage(uid, "file")
     except Exception:
         log.exception("fayl xatosi")
         await c.message.answer(T(lang, "err"))
@@ -313,6 +462,11 @@ async def got_logo(m: Message, state: FSMContext, bot: Bot, lang: str):
         await send_preview(m, uid, p, lang)
     else:
         await m.answer(T(lang, "logo_saved"), reply_markup=menu(lang))
+
+
+@router.message(S.receipt)
+async def need_receipt(m: Message, lang: str):
+    await m.answer(T(lang, "receipt_bad"))
 
 
 @router.message(S.bg)
@@ -374,9 +528,9 @@ async def ai_start(m: Message, state: FSMContext, lang: str):
 @router.message(S.ai, F.text)
 async def ai_make(m: Message, state: FSMContext, lang: str):
     uid = m.from_user.id
-    if await over_limit(uid, "ai", config.AI_DAILY_LIMIT):
+    if await hit_limit(uid, "ai"):
         await state.clear()
-        return await m.answer(T(lang, "limit"), reply_markup=menu(lang))
+        return await paywall(m, uid, lang, "w_ai")
     wait = await m.answer(T(lang, "ai_wait"))
     try:
         async with SEM:
@@ -414,9 +568,9 @@ async def bgrm_start(m: Message, state: FSMContext, lang: str):
 @router.message(S.bgrm, F.photo | F.document)
 async def bgrm_do(m: Message, state: FSMContext, bot: Bot, lang: str):
     uid = m.from_user.id
-    if await over_limit(uid, "bg", config.BG_DAILY_LIMIT):
+    if await hit_limit(uid, "bg"):
         await state.clear()
-        return await m.answer(T(lang, "limit"), reply_markup=menu(lang))
+        return await paywall(m, uid, lang, "w_bg")
     data = await get_image(m, bot, lang)
     if data is None:
         return

@@ -107,3 +107,50 @@ def T(lang: str, key: str, **kw) -> str:
 
 def all_langs(key: str) -> set[str]:
     return {TEXTS[l][key] for l in TEXTS}
+
+
+# ---------------------------------------------------------------- Premium / to'lov matnlari
+TEXTS["uz"].update({
+    "b_premium": "💎 Premium",
+    "i_premium": "💎 Premium olish",
+    "b_stars": "⭐ Stars bilan to'lash",
+    "b_card": "💳 Karta orqali to'lash",
+    "premium_info": "💎 <b>Premium — {days} kun</b>\n\n<b>Bepul:</b> kuniga {free} ta fayl, rasmlarda belgi bor\n<b>Premium:</b> cheksiz fayl, belgisiz rasm, ko'proq AI logo va fon o'chirish\n\n<b>Narx:</b> {prices}\n\n{status}",
+    "prem_active": "✅ Premium faol: <b>{date}</b> gacha",
+    "prem_none": "Sizda Premium yo'q.",
+    "prem_admin": "👑 Siz adminsiz: cheklovlar yo'q.",
+    "paywall": "🔒 Bepul limit tugadi ({what}).\nDavom etish uchun Premium oling yoki ertaga qayta urinib ko'ring.",
+    "w_file": "fayl yuklab olish", "w_ai": "AI logo", "w_bg": "fon o'chirish",
+    "pay_closed": "To'lov hozircha mavjud emas.",
+    "invoice_title": "💎 Premium",
+    "invoice_desc": "Premium {days} kun: cheksiz fayl, belgisiz rasm, ko'proq AI logo va fon o'chirish.",
+    "card_instr": "💳 Quyidagi kartaga <b>{uzs} so'm</b> o'tkazing:\n\n<code>{card}</code>\n{owner}\n\nTo'lovdan so'ng <b>chek (skrinshot)</b>ni shu yerga rasm qilib yuboring. Admin tekshirgach, sizga xabar keladi.\n/cancel — bekor qilish",
+    "receipt_sent": "✅ Chek adminga yuborildi. Tekshirilgach, sizga xabar keladi.",
+    "receipt_bad": "Iltimos, to'lov chekini rasm (skrinshot) sifatida yuboring.",
+    "pay_pending": "⏳ Oldingi to'lovingiz hali tekshirilmoqda.",
+    "premium_granted": "🎉 Premium yoqildi! <b>{date}</b> gacha amal qiladi.",
+    "card_rejected": "❌ To'lovingiz tasdiqlanmadi. Savol bo'lsa, admin bilan bog'laning.",
+})
+TEXTS["ru"].update({
+    "b_premium": "💎 Premium",
+    "i_premium": "💎 Получить Premium",
+    "b_stars": "⭐ Оплатить Stars",
+    "b_card": "💳 Оплатить картой",
+    "premium_info": "💎 <b>Premium — {days} дн.</b>\n\n<b>Бесплатно:</b> {free} файлов в день, на картинках есть знак\n<b>Premium:</b> безлимит файлов, без знака, больше AI-логотипов и удалений фона\n\n<b>Цена:</b> {prices}\n\n{status}",
+    "prem_active": "✅ Premium активен до <b>{date}</b>",
+    "prem_none": "У вас нет Premium.",
+    "prem_admin": "👑 Вы админ: ограничений нет.",
+    "paywall": "🔒 Бесплатный лимит исчерпан ({what}).\nЧтобы продолжить, получите Premium или попробуйте завтра.",
+    "w_file": "скачивание файла", "w_ai": "AI-логотип", "w_bg": "удаление фона",
+    "pay_closed": "Оплата пока недоступна.",
+    "invoice_title": "💎 Premium",
+    "invoice_desc": "Premium {days} дн.: безлимит файлов, без знака, больше AI-логотипов и удалений фона.",
+    "card_instr": "💳 Переведите <b>{uzs} сум</b> на карту:\n\n<code>{card}</code>\n{owner}\n\nПосле оплаты отправьте сюда <b>чек (скриншот)</b> картинкой. Админ проверит, и вам придёт уведомление.\n/cancel — отмена",
+    "receipt_sent": "✅ Чек отправлен админу. После проверки придёт уведомление.",
+    "receipt_bad": "Пожалуйста, отправьте чек картинкой (скриншотом).",
+    "pay_pending": "⏳ Предыдущий платёж ещё проверяется.",
+    "premium_granted": "🎉 Premium активирован! Действует до <b>{date}</b>.",
+    "card_rejected": "❌ Платёж не подтверждён. Если есть вопросы, свяжитесь с админом.",
+})
+TEXTS["uz"]["help"] += "\n\n💎 Premium: /premium"
+TEXTS["ru"]["help"] += "\n\n💎 Premium: /premium"
